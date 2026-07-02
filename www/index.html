@@ -50,6 +50,21 @@
   .phase-btn .pl{font-weight:700;letter-spacing:.04em;font-size:14px;}
   .phase-btn.locked{opacity:.4;border-color:rgba(243,234,213,.25);cursor:default;}
   .phase-btn.locked .pn{color:#cbb98a;}
+  /* tienda */
+  #shop-list{display:flex;flex-direction:column;gap:10px;width:min(460px,88vw);margin:4px 0;}
+  .shop-item{display:flex;align-items:center;gap:12px;background:rgba(28,40,22,.55);
+    border:2px solid rgba(255,207,92,.35);border-radius:14px;padding:11px 14px;text-align:left;}
+  .shop-item .si-ico{font-size:26px;width:34px;text-align:center;flex:none;}
+  .shop-item .si-mid{flex:1;min-width:0;}
+  .shop-item .si-name{font-weight:800;font-size:15px;}
+  .shop-item .si-desc{font-size:12px;color:#d9cba8;opacity:.85;}
+  .shop-item .si-lvl{font-size:11px;letter-spacing:.15em;color:#ffd9a3;margin-top:2px;}
+  .shop-buy{appearance:none;border:none;cursor:pointer;font-family:inherit;font-weight:800;
+    font-size:13px;color:#22160a;background:var(--accent);padding:9px 14px;border-radius:10px;
+    white-space:nowrap;flex:none;box-shadow:0 3px 0 #b8861f;transition:transform .07s;}
+  .shop-buy:active{transform:translateY(2px);box-shadow:0 1px 0 #b8861f;}
+  .shop-buy.cant{background:#5a5648;color:#9a9382;box-shadow:none;cursor:default;}
+  .shop-buy.maxed{background:transparent;color:#8fd18a;border:2px solid rgba(143,209,138,.5);box-shadow:none;cursor:default;}
   .hint{max-width:340px;font-size:14px;line-height:1.6;color:#d9cba8;opacity:.9;}
   .hint b{color:var(--accent);}
   .stat-big{font-size:clamp(34px,9vw,60px);font-weight:800;color:var(--accent);}
@@ -143,6 +158,16 @@
       <b>← →</b> mover · <b>Espacio/↑</b> saltar (otra vez en el aire = <b>doble salto</b>)
       · <b>X</b> atacar. En móvil usa los botones en pantalla.
     </p>
+    <button class="btn btn-ghost" id="open-shop">🏪 Tienda</button>
+  </div>
+
+  <!-- Tienda -->
+  <div class="screen hidden" id="shop">
+    <div class="pill">Tienda · gasta tus 🍎</div>
+    <div class="stat-big" id="shop-bank">🍎 0</div>
+    <div class="stat-label">manzanas en el banco</div>
+    <div id="shop-list"></div>
+    <button class="btn btn-ghost" id="shop-back">Volver</button>
   </div>
 
   <!-- Pantalla de fin -->
@@ -195,6 +220,9 @@ const ui = {
   finalScore: document.getElementById('final-score'),
   bestLine: document.getElementById('best-line'),
   overMsg: document.getElementById('over-msg'),
+  shop: document.getElementById('shop'),
+  shopBank: document.getElementById('shop-bank'),
+  shopList: document.getElementById('shop-list'),
 };
 
 // ============================================================
@@ -424,6 +452,21 @@ let currentPhase = 1;
 let unlockedPhases = 1;
 try { unlockedPhases = Math.max(1, +(localStorage.getItem('selva_phases')||1) || 1); } catch(e){}
 
+// --- tienda: banco de manzanas y mejoras permanentes ---
+const UPGRADES = [
+  {id:'hp',     icon:'❤', name:'Vida máxima',    desc:'+1 corazón',              max:3, cost:[30,70,140]},
+  {id:'knives', icon:'🔪', name:'Cuchillos',      desc:'+3 cuchillos al empezar', max:3, cost:[20,45,90]},
+  {id:'shield', icon:'🛡', name:'Escudo',         desc:'Aguanta 1 golpe extra',   max:2, cost:[45,110]},
+  {id:'magnet', icon:'🧲', name:'Imán de frutas', desc:'Atrae las manzanas',      max:2, cost:[35,80]},
+];
+let bank = 0;                                   // manzanas acumuladas para gastar
+let owned = {hp:0, knives:0, shield:0, magnet:0};
+try { bank = Math.max(0, +(localStorage.getItem('selva_bank')||0) || 0); } catch(e){}
+try { const o = JSON.parse(localStorage.getItem('selva_upgrades')||'{}'); owned = Object.assign(owned, o); } catch(e){}
+function saveShop(){
+  try { localStorage.setItem('selva_bank', bank); localStorage.setItem('selva_upgrades', JSON.stringify(owned)); } catch(e){}
+}
+
 // ============================================================
 //  Generación procedural del mundo
 // ============================================================
@@ -438,13 +481,17 @@ function resetWorld(startDist){
   platforms.push({x:startX-360, y:gy, w:1100, h:H, water:false, safe:true});
   worldEnd = startX + 740;
   cameraX = Math.max(0, startX - W*0.32);
-  // equipo según lo avanzada que sea la fase
+  // equipo según lo avanzada que sea la fase + mejoras de la tienda
   let weapon=0, knives=0;
   if(currentPhase>=2){ weapon=2; knives = 6 + (currentPhase-2)*4; }
+  knives += owned.knives*3;
+  if(knives>0) weapon=2;
+  const hpMax = 3 + owned.hp;
   // jugador
   Object.assign(player,{
     x:startX, y:gy-50, vx:0, vy:0, onGround:true, face:1,
-    hp:3, inv:0, weapon, attack:0, knives, jumps:0, apples:0, alive:true, dist:startDist
+    hp:hpMax, hpMax, shield:owned.shield, magnet:owned.magnet,
+    inv:0, weapon, attack:0, knives, jumps:0, apples:0, alive:true, dist:startDist
   });
   // el próximo jefe es el de esta fase
   nextBossDist = phaseBossDist(currentPhase);
@@ -957,9 +1004,16 @@ function update(dt){
   shots = shots.filter(s=> s.life>0 && s.x>cameraX-50 && s.x<cameraX+W+50);
 
   // --- items
+  const pcx=player.x+player.w/2, pcy=player.y+player.h/2;
   for(const it of items){
     if(it.taken) continue;
     it.bob += dt*4;
+    // imán de frutas (mejora de la tienda)
+    if(player.magnet>0 && it.type==='fruit'){
+      const dx=pcx-it.x, dy=pcy-it.y, d=Math.hypot(dx,dy);
+      const R=100+player.magnet*55;
+      if(d<R){ it.x += dx*Math.min(1,dt*7); it.y += dy*Math.min(1,dt*7); }
+    }
     if(aabb(player, it)) takeItem(it);
   }
   items = items.filter(it=> !it.taken && it.x > cameraX-100);
@@ -1022,7 +1076,7 @@ function takeItem(it){
   it.taken=true;
   if(it.type==='machete'){ player.weapon=Math.max(player.weapon,1); flash('¡Machete!'); SND.weapon(); }
   else if(it.type==='knives'){ player.weapon=2; player.knives+=5; flash('Cuchillos +5'); SND.weapon(); }
-  else if(it.type==='heart'){ player.hp=Math.min(3,player.hp+1); SND.apple(); }
+  else if(it.type==='heart'){ player.hp=Math.min(player.hpMax||3,player.hp+1); SND.apple(); }
   else if(it.type==='fruit'){ player.apples++; floatText(it.x, it.y-6, '+10', '#ffd36b'); SND.apple(); }
   puff(it.x, it.y, '#ffd36b');
 }
@@ -1034,6 +1088,15 @@ function floatText(x,y,text,color){ floats.push({x,y,vy:-46,life:0.9,text,color}
 function hurt(dmg){
   if(dmg>=99){ die(); return; }
   if(player.inv>0) return;
+  // el escudo absorbe el golpe
+  if(player.shield>0){
+    player.shield--;
+    player.inv=1.1;
+    for(let i=0;i<10;i++) puff(player.x+player.w/2, player.y+player.h/2, '#7fd0ff');
+    flash('¡Escudo!');
+    SND.hurt();
+    return;
+  }
   player.hp-=dmg;
   player.inv=1.1;
   player.vy=-380; player.vx=-player.face*200;
@@ -1048,8 +1111,10 @@ function die(){
   state=STATE.OVER;
   const isRecord = player.dist>best;
   if(isRecord){ best=player.dist; try{ localStorage.setItem('selva_best', best); }catch(e){} }
+  // las manzanas recogidas se guardan en el banco de la tienda
+  bank += player.apples; saveShop();
   ui.finalScore.textContent = player.dist+' m';
-  ui.bestLine.textContent = '🍎 '+player.apples+' manzanas  ·  Mejor: '+best+' m';
+  ui.bestLine.textContent = '🍎 +'+player.apples+' al banco (total '+bank+')  ·  Mejor: '+best+' m';
   ui.overMsg.textContent = isRecord ? '¡Nuevo récord!' : 'No sobreviviste a la selva';
   ui.over.classList.remove('hidden');
   ui.hud.classList.add('hidden');
@@ -1615,7 +1680,10 @@ function drawPlayer(){
 //  HUD
 // ============================================================
 function updateHUD(){
-  ui.hearts.textContent = '❤'.repeat(Math.max(0,player.hp)) + '✕'.repeat(Math.max(0,3-player.hp));
+  const hpMax = player.hpMax || 3;
+  let hearts = '❤'.repeat(Math.max(0,player.hp)) + '✕'.repeat(Math.max(0,hpMax-player.hp));
+  if(player.shield>0) hearts += ' ' + '🛡'.repeat(player.shield);
+  ui.hearts.textContent = hearts;
   ui.score.textContent = player.dist + ' m';
   ui.apples.textContent = '🍎 ' + player.apples;
   let wname = 'A mano';
@@ -1634,6 +1702,7 @@ function startGame(phase){
   SND.init(); SND.startMusic();
   ui.start.classList.add('hidden');
   ui.over.classList.add('hidden');
+  ui.shop.classList.add('hidden');
   ui.bossbar.classList.add('hidden');
   ui.hud.classList.remove('hidden');
   ui.weapon.classList.remove('hidden');
@@ -1651,6 +1720,7 @@ function showMenu(){
   ui.weapon.classList.add('hidden');
   ui.pad.classList.add('hidden');
   ui.bossbar.classList.add('hidden');
+  ui.shop.classList.add('hidden');
   ui.start.classList.remove('hidden');
   renderPhases();
 }
@@ -1672,8 +1742,56 @@ function renderPhases(){
   }
 }
 
-document.getElementById('retry').addEventListener('click', ()=>startGame(currentPhase));
-document.getElementById('menu').addEventListener('click', showMenu);
+// ---- Tienda ----
+function openShop(){
+  state=STATE.MENU;
+  ui.start.classList.add('hidden');
+  ui.shop.classList.remove('hidden');
+  renderShop();
+}
+function closeShop(){
+  ui.shop.classList.add('hidden');
+  showMenu();
+}
+function renderShop(){
+  ui.shopBank.textContent = '🍎 ' + bank;
+  ui.shopList.innerHTML = '';
+  for(const u of UPGRADES){
+    const lvl = owned[u.id]||0;
+    const maxed = lvl>=u.max;
+    const price = maxed ? 0 : u.cost[lvl];
+    const canBuy = !maxed && bank>=price;
+    const row = document.createElement('div');
+    row.className='shop-item';
+    const dots = '●'.repeat(lvl) + '○'.repeat(u.max-lvl);
+    row.innerHTML =
+      '<div class="si-ico">'+u.icon+'</div>'+
+      '<div class="si-mid"><div class="si-name">'+u.name+'</div>'+
+      '<div class="si-desc">'+u.desc+'</div>'+
+      '<div class="si-lvl">'+dots+'</div></div>';
+    const btn = document.createElement('button');
+    btn.className = 'shop-buy' + (maxed?' maxed':(canBuy?'':' cant'));
+    btn.textContent = maxed ? 'MÁX' : ('🍎 '+price);
+    if(canBuy) btn.addEventListener('click', ()=>buyUpgrade(u.id));
+    row.appendChild(btn);
+    ui.shopList.appendChild(row);
+  }
+}
+function buyUpgrade(id){
+  const u = UPGRADES.find(x=>x.id===id);
+  const lvl = owned[id]||0;
+  if(lvl>=u.max) return;
+  const price = u.cost[lvl];
+  if(bank < price) return;
+  bank -= price;
+  owned[id] = lvl+1;
+  saveShop();
+  SND.weapon();
+  renderShop();
+}
+
+document.getElementById('open-shop').addEventListener('click', ()=>{ SND.init(); openShop(); });
+document.getElementById('shop-back').addEventListener('click', closeShop);
 
 // botón de silencio
 const muteBtn = document.getElementById('mute');
