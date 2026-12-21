@@ -81,6 +81,12 @@
     background:rgba(20,28,14,.5);border:2px solid rgba(246,236,212,.35);color:#f6ecd4;
     backdrop-filter:blur(3px);pointer-events:auto;}
   #mute:active{transform:scale(.92);}
+  #pause{position:absolute;top:10px;right:56px;z-index:40;width:38px;height:38px;border-radius:50%;
+    display:flex;align-items:center;justify-content:center;font-size:16px;cursor:pointer;user-select:none;
+    background:rgba(20,28,14,.5);border:2px solid rgba(246,236,212,.35);color:#f6ecd4;
+    backdrop-filter:blur(3px);pointer-events:auto;}
+  #pause:active{transform:scale(.92);}
+  #pause.hidden{display:none;}
   #score{font-size:26px;color:var(--accent);}
   #score-sub{font-size:11px;letter-spacing:.3em;color:#e7d8b2;opacity:.8;}
   #apples{font-size:18px;margin-top:6px;color:#ffd9d0;font-weight:800;}
@@ -118,6 +124,7 @@
 
   <!-- Botón de silencio -->
   <div id="mute" title="Silenciar">🔊</div>
+  <div id="pause" class="hidden" title="Pausar" role="button" aria-label="Pausar">❚❚</div>
 
   <!-- HUD -->
   <div id="hud" class="hidden">
@@ -156,7 +163,7 @@
     </p>
     <p class="hint" style="opacity:.7;font-size:12px">
       <b>← →</b> mover · <b>Espacio/↑</b> saltar (otra vez en el aire = <b>doble salto</b>)
-      · <b>X</b> atacar. En móvil usa los botones en pantalla.
+      · <b>X</b> atacar · <b>Esc/P</b> pausa. En móvil usa los botones en pantalla.
     </p>
     <button class="btn btn-ghost" id="open-shop">🏪 Tienda</button>
   </div>
@@ -168,6 +175,17 @@
     <div class="stat-label">manzanas en el banco</div>
     <div id="shop-list"></div>
     <button class="btn btn-ghost" id="shop-back">Volver</button>
+  </div>
+
+  <!-- Pausa -->
+  <div class="screen hidden" id="pause-screen">
+    <div class="pill">Partida en pausa</div>
+    <h1 class="title" style="font-size:clamp(38px,10vw,72px)">PAUSA</h1>
+    <p class="hint">Tu partida sigue donde estaba.</p>
+    <div class="btn-row">
+      <button class="btn" id="resume">Continuar</button>
+      <button class="btn btn-ghost" id="pause-menu">Pantallas</button>
+    </div>
   </div>
 
   <!-- Pantalla de fin -->
@@ -223,6 +241,8 @@ const ui = {
   shop: document.getElementById('shop'),
   shopBank: document.getElementById('shop-bank'),
   shopList: document.getElementById('shop-list'),
+  pause: document.getElementById('pause'),
+  pauseScreen: document.getElementById('pause-screen'),
 };
 
 // ============================================================
@@ -230,6 +250,8 @@ const ui = {
 // ============================================================
 const keys = { left:false, right:false, jump:false, atk:false };
 let jumpEdge=false, atkEdge=false;          // pulsaciones de un solo disparo
+let jumpBufferT=0, coyoteT=0, jumpCut=false; // salto que perdona: buffer, coyote y altura variable
+let shakeT=0, shakeMag=0, hitstopT=0;        // impacto al golpear al jefe
 
 addEventListener('keydown', e=>{
   if(e.repeat) return;
@@ -238,6 +260,7 @@ addEventListener('keydown', e=>{
     case 'ArrowRight': case 'KeyD': keys.right=true; break;
     case 'ArrowUp': case 'Space': case 'KeyW': keys.jump=true; jumpEdge=true; e.preventDefault(); break;
     case 'KeyX': case 'KeyK': case 'KeyJ': keys.atk=true; atkEdge=true; break;
+    case 'Escape': case 'KeyP': togglePause(); e.preventDefault(); break;
   }
 });
 addEventListener('keyup', e=>{
@@ -370,7 +393,7 @@ addEventListener('pointerdown', primeAudio, {once:true});
 // ============================================================
 //  Estado del juego
 // ============================================================
-const STATE = { MENU:0, PLAY:1, OVER:2 };
+const STATE = { MENU:0, PLAY:1, OVER:2, PAUSE:3 };
 let state = STATE.MENU;
 
 const GRAV = 2400;        // px/s^2
@@ -503,6 +526,8 @@ function resetWorld(startDist){
   platforms=[]; enemies=[]; items=[]; shots=[]; parts=[]; floats=[]; cocos=[];
   worldEnd=0; segCount=0;
   boss=null; bossMode=false;
+  jumpBufferT=0; coyoteT=0; jumpCut=true; jumpEdge=false; atkEdge=false;
+  shakeT=0; shakeMag=0; hitstopT=0;
   const gy = GROUND_Y();
   const startX = 120 + startDist*40;
   // plataforma inicial segura y larga bajo el jugador
@@ -784,6 +809,8 @@ function hitBoss(dmg){
   b.hitFlash = 0.12;
   b.hitCd = 0.22;          // no recibe otro golpe inmediato (evita spam)
   for(let i=0;i<8;i++) puff(b.x+b.w/2, b.y+b.h/2, '#9adf6a');
+  shakeT=0.18; shakeMag=7; hitstopT=0.045;
+  vibrate(25);
   SND.bossHit();
   if(b.hp<=0){ b.hp=0; endBoss(); }
   else if(b.hp===Math.ceil(b.hpMax*0.5)) flash('¡El cocodrilo se enfurece!');
@@ -794,6 +821,8 @@ function endBoss(){
   b.phase='dead';
   for(let i=0;i<40;i++) puff(b.x+b.w/2+(Math.random()-.5)*b.w, b.y+b.h/2+(Math.random()-.5)*b.h, Math.random()<.5?'#6fae5a':'#caa15a');
   flash('¡COCODRILO DERROTADO!');
+  shakeT=0.35; shakeMag=11; hitstopT=0.07;
+  vibrate([35,40,70]);
   SND.bossDown();
   // recompensa
   player.hp = 3;
@@ -825,7 +854,12 @@ let last=0;
 function loop(ts){
   const dt = Math.min(0.033, (ts-last)/1000 || 0);
   last = ts;
-  if(state===STATE.PLAY) update(dt);
+  if(shakeT>0) shakeT=Math.max(0, shakeT-dt);
+  if(state===STATE.PLAY && hitstopT>0){
+    hitstopT=Math.max(0, hitstopT-dt);   // micro-pausa de impacto: se ve el golpe, no avanza el mundo
+  } else if(state===STATE.PLAY) {
+    update(dt);
+  }
   render();
   requestAnimationFrame(loop);
 }
@@ -863,18 +897,31 @@ function update(dt){
     if(player.x > arenaX1-player.w-20) player.x = arenaX1-player.w-20;
   }
 
-  // --- salto (con doble salto: hasta 2 impulsos antes de tocar suelo)
-  if(jumpEdge && player.jumps < 2){
-    const isDouble = player.jumps === 1;
-    player.vy = -JUMP_V * (isDouble ? 0.9 : 1);   // 2.º salto un pelín más corto
-    player.onGround = false;
-    player.jumps++;
-    // efecto: el doble salto suelta un anillo de polvo dorado a media altura
-    const col = isDouble ? '#ffe6a3' : '#d8c9a3';
-    for(let i=0;i<(isDouble?6:3);i++) puff(player.x+player.w/2, player.y+player.h, col);
-    if(isDouble) SND.djump(); else SND.jump();
+  // --- salto que perdona (buffer + coyote + doble salto + altura variable)
+  if(jumpEdge){ jumpBufferT=0.12; jumpEdge=false; }
+  else if(jumpBufferT>0) jumpBufferT=Math.max(0, jumpBufferT-dt);
+
+  if(jumpBufferT>0){
+    const canGroundJump = player.onGround || coyoteT>0;
+    if(canGroundJump || player.jumps < 2){
+      const isDouble = !canGroundJump;
+      player.vy = -JUMP_V * (isDouble ? 0.9 : 1);   // 2.º salto un pelín más corto
+      player.onGround = false;
+      player.jumps = isDouble ? 2 : 1;
+      coyoteT=0;
+      jumpBufferT=0;
+      jumpCut=false;
+      // efecto: el doble salto suelta un anillo de polvo dorado a media altura
+      const col = isDouble ? '#ffe6a3' : '#d8c9a3';
+      for(let i=0;i<(isDouble?6:3);i++) puff(player.x+player.w/2, player.y+player.h, col);
+      if(isDouble) SND.djump(); else SND.jump();
+    }
   }
-  jumpEdge=false;
+  // soltar pronto = salto corto; mantener = salto completo
+  if(!keys.jump && !jumpCut && player.vy < -360){
+    player.vy=-360;
+    jumpCut=true;
+  }
 
   // --- gravedad (con detección de cruce de borde para no atravesar plataformas)
   const prevFeet = player.y + player.h;
@@ -898,7 +945,13 @@ function update(dt){
       }
     }
   }
-  if(player.onGround) player.jumps = 0;   // al tocar suelo se recargan los saltos
+  if(player.onGround){
+    player.jumps = 0;   // al tocar suelo se recargan los saltos
+    coyoteT=0.10;       // margen para saltar justo al salir de una plataforma
+    jumpCut=true;
+  } else if(coyoteT>0) {
+    coyoteT=Math.max(0, coyoteT-dt);
+  }
 
   // muerte por caída: cae por debajo del nivel del suelo (río/foso) o sale de pantalla
   if(player.y+player.h > gy + 55 || player.y > H + 100){
@@ -1119,6 +1172,10 @@ let flashMsg='', flashT=0;
 function flash(t){ flashMsg=t; flashT=1.2; }
 function floatText(x,y,text,color){ floats.push({x,y,vy:-46,life:0.9,text,color}); }
 
+function vibrate(pattern){
+  try{ if(navigator.vibrate) navigator.vibrate(pattern); }catch(e){}
+}
+
 function hurt(dmg){
   if(dmg>=99){ die(); return; }
   if(player.inv>0) return;
@@ -1128,13 +1185,16 @@ function hurt(dmg){
     player.inv=1.1;
     for(let i=0;i<10;i++) puff(player.x+player.w/2, player.y+player.h/2, '#7fd0ff');
     flash('¡Escudo!');
+    vibrate(35);
     SND.hurt();
     return;
   }
   player.hp-=dmg;
   player.inv=1.1;
   player.vy=-380; player.vx=-player.face*200;
+  jumpCut=true;
   for(let i=0;i<8;i++) puff(player.x+player.w/2, player.y+player.h/2, '#e5484d');
+  vibrate(75);
   SND.hurt();
   if(player.hp<=0) die();
 }
@@ -1155,6 +1215,9 @@ function die(){
   ui.weapon.classList.add('hidden');
   ui.pad.classList.add('hidden');
   ui.bossbar.classList.add('hidden');
+  ui.pause.classList.add('hidden');
+  ui.pauseScreen.classList.add('hidden');
+  vibrate(160);
   SND.stopMusic();
   SND.gameOver();
 }
@@ -1289,8 +1352,10 @@ function render(){
   }
 
   if(state!==STATE.MENU){
+    const shakeX = shakeT>0 ? (Math.random()*2-1)*shakeMag*(shakeT/0.35) : 0;
+    const shakeY = shakeT>0 ? (Math.random()*2-1)*shakeMag*0.55*(shakeT/0.35) : 0;
     ctx.save();
-    ctx.translate(-cameraX,0);
+    ctx.translate(-cameraX+shakeX,shakeY);
     drawWorld(B);
     ctx.restore();
   }
@@ -2021,6 +2086,35 @@ function updateHUD(){
 // ============================================================
 //  Flujo de pantallas
 // ============================================================
+function clearInput(){
+  keys.left=false; keys.right=false; keys.jump=false; keys.atk=false;
+  jumpEdge=false; atkEdge=false; jumpBufferT=0;
+  document.querySelectorAll('.tbtn.on').forEach(el=>el.classList.remove('on'));
+}
+function setPaused(on){
+  if(on && state===STATE.PLAY){
+    state=STATE.PAUSE;
+    clearInput();
+    ui.pauseScreen.classList.remove('hidden');
+    ui.pause.textContent='▶';
+    ui.pause.title='Continuar';
+    ui.pause.setAttribute('aria-label','Continuar');
+    SND.stopMusic();
+  } else if(!on && state===STATE.PAUSE){
+    state=STATE.PLAY;
+    clearInput();
+    ui.pauseScreen.classList.add('hidden');
+    ui.pause.textContent='❚❚';
+    ui.pause.title='Pausar';
+    ui.pause.setAttribute('aria-label','Pausar');
+    SND.init(); SND.startMusic();
+  }
+}
+function togglePause(){
+  if(state===STATE.PLAY) setPaused(true);
+  else if(state===STATE.PAUSE) setPaused(false);
+}
+
 function startGame(phase, fromCheckpoint){
   currentPhase = Math.min(Math.max(1, phase||1), unlockedPhases);
   // ¿reaparece en el checkpoint? (solo al reintentar la misma pantalla)
@@ -2033,6 +2127,9 @@ function startGame(phase, fromCheckpoint){
   ui.over.classList.add('hidden');
   ui.shop.classList.add('hidden');
   ui.bossbar.classList.add('hidden');
+  ui.pauseScreen.classList.add('hidden');
+  ui.pause.textContent='❚❚';
+  ui.pause.classList.remove('hidden');
   ui.hud.classList.remove('hidden');
   ui.weapon.classList.remove('hidden');
   ui.pad.classList.remove('hidden');
@@ -2050,6 +2147,8 @@ function showMenu(){
   ui.weapon.classList.add('hidden');
   ui.pad.classList.add('hidden');
   ui.bossbar.classList.add('hidden');
+  ui.pause.classList.add('hidden');
+  ui.pauseScreen.classList.add('hidden');
   ui.shop.classList.add('hidden');
   ui.start.classList.remove('hidden');
   renderPhases();
@@ -2119,6 +2218,13 @@ function buyUpgrade(id){
   SND.weapon();
   renderShop();
 }
+
+ui.pause.addEventListener('click', togglePause);
+document.getElementById('resume').addEventListener('click', ()=>setPaused(false));
+document.getElementById('pause-menu').addEventListener('click', showMenu);
+document.addEventListener('visibilitychange', ()=>{ if(document.hidden) setPaused(true); });
+addEventListener('blur', ()=>setPaused(true));
+addEventListener('pagehide', ()=>setPaused(true));
 
 document.getElementById('retry').addEventListener('click', ()=>startGame(currentPhase, true));
 document.getElementById('menu').addEventListener('click', showMenu);
