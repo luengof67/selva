@@ -5,6 +5,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -52,3 +55,16 @@ jobs:
         with:
           name: selva-apk
           path: android/app/build/outputs/apk/release/*.apk
+
+      - name: Publish APK to fixed Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/*.apk Selva.apk
+          if gh release view descargas >/dev/null 2>&1; then
+            gh release upload descargas Selva.apk --clobber
+          else
+            gh release create descargas Selva.apk \
+              --title "Descargas" \
+              --notes "SELVA · La Travesía — APK Android firmado. Enlace fijo actualizado en cada compilación."
+          fi
