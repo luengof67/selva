@@ -34,3 +34,11 @@ test('vibración, sacudida y hitstop al golpear al jefe', () => {
   assert.match(html, /shakeT=0\.18; shakeMag=7; hitstopT=0\.045/);
   assert.match(html, /hitstopT=Math\.max\(0, hitstopT-dt\)/);
 });
+
+test('gráficos 3D: bosque en planos, primer plano y suelo en perspectiva', () => {
+  assert.match(html, /drawDepthTrees\(B, 0\.22/);
+  assert.match(html, /drawDepthTrees\(B, 0\.38/);
+  assert.match(html, /function drawForeground\(B\)/);
+  assert.match(html, /plano superior en perspectiva/);
+  assert.match(html, /gráficos 3D \(prueba\)/);
+});

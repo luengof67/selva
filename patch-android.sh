@@ -13,3 +13,9 @@ if ! grep -q 'windowFullscreen' "$STYLES"; then
 fi
 
 echo "Parche aplicado: landscape + status bar oculta"
+
+# Versión creciente para instalar encima de la definitiva (versionCode 1)
+GRADLE=android/app/build.gradle
+sed -i 's/versionCode 1/versionCode 2/' "$GRADLE"
+sed -i 's/versionName "1.0"/versionName "1.1-3d-prueba"/' "$GRADLE"
+grep -E 'versionCode|versionName' "$GRADLE"

@@ -42,7 +42,11 @@ jobs:
         run: npx cap sync android
 
       - name: Decode keystore
-        run: echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > android/app/selva.jks
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "Falta el secreto de firma"; exit 1; fi
+          echo "$KEYSTORE_BASE64" | base64 -d > android/app/selva.jks
 
       - name: Build signed release APK
         run: |
@@ -71,4 +75,18 @@ jobs:
             gh release create descargas Selva.apk \
               --title "Descargas" \
               --notes "SELVA · La Travesía — APK Android firmado. Enlace fijo actualizado en cada compilación."
+          fi
+
+      - name: Publish test APK to separate prerelease
+        if: github.ref == 'refs/heads/prueba/selva-3d'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/release/*.apk Selva-3D-prueba.apk
+          if gh release view selva-3d-prueba >/dev/null 2>&1; then
+            gh release upload selva-3d-prueba Selva-3D-prueba.apk --clobber
+          else
+            gh release create selva-3d-prueba Selva-3D-prueba.apk --prerelease \
+              --title "Selva 3D (prueba)" \
+              --notes "Prueba de gráficos 3D. Se instala encima de Selva. No es la definitiva."
           fi

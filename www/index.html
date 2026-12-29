@@ -153,7 +153,7 @@
 
   <!-- Pantalla de inicio -->
   <div class="screen" id="start">
-    <div class="pill">Elige tu pantalla</div>
+    <div class="pill">Elige tu pantalla · gráficos 3D (prueba)</div>
     <h1 class="title">SELVA<small>LA TRAVESÍA</small></h1>
     <div id="phases"></div>
     <p class="hint">
@@ -1360,6 +1360,8 @@ function render(){
     ctx.restore();
   }
 
+  if(state!==STATE.MENU) drawForeground(B);
+
   // niebla / bruma de ambiente del bioma
   if(B.fog){ ctx.fillStyle=B.fog; ctx.fillRect(0,0,W,H); }
 
@@ -1408,6 +1410,9 @@ function drawParallax(B){
   ctx.fillStyle='rgba(255,255,255,0.05)';
   ctx.fillRect(0, gy-190, W, 190);
   layerHills(cameraX*0.30, gy-10, B.hillNear, 120, 150);
+  // bosque en tres planos: troncos cilíndricos y copas esféricas con luz
+  drawDepthTrees(B, 0.22, gy+4, 0.62, 0.45);
+  drawDepthTrees(B, 0.38, gy+10, 1.0, 0.85);
   // copas de árboles cercanas (silueta superior) con troncos
   ctx.save();
   const step=120, off=(cameraX*0.45)%step, base=Math.floor((cameraX*0.45)/step);
@@ -1460,6 +1465,81 @@ function layerHills(scroll, baseY, color, h, span){
   ctx.restore();
 }
 
+
+// Árboles con volumen: tronco cilíndrico (gradiente lateral) y copa de esferas
+// con el foco de luz arriba a la izquierda. factor = velocidad de parallax.
+function drawDepthTrees(B, factor, baseY, scale, alpha){
+  const step=170*scale, scroll=cameraX*factor;
+  const off=scroll%step, base=Math.floor(scroll/step);
+  ctx.save(); ctx.globalAlpha=alpha;
+  for(let i=-1;i*step-off<W+step;i++){
+    const seed=base+i, x=i*step-off+rand01(seed*7)*60*scale;
+    const th=(150+rand01(seed*11)*110)*scale, tw=(13+rand01(seed*13)*8)*scale;
+    const topY=baseY-th;
+    // tronco cilíndrico
+    const tg=ctx.createLinearGradient(x-tw,0,x+tw,0);
+    tg.addColorStop(0,shade(B.earth,-0.45)); tg.addColorStop(0.38,shade(B.earth,0.22));
+    tg.addColorStop(0.62,B.earth); tg.addColorStop(1,shade(B.earth,-0.55));
+    ctx.fillStyle=tg;
+    ctx.beginPath();
+    ctx.moveTo(x-tw*0.75,baseY); ctx.lineTo(x-tw*0.42,topY+34*scale);
+    ctx.lineTo(x+tw*0.42,topY+34*scale); ctx.lineTo(x+tw*0.75,baseY);
+    ctx.closePath(); ctx.fill();
+    // copa: tres esferas con luz
+    const cr=(52+rand01(seed*17)*30)*scale;
+    const blobs=[[0,0,1],[-0.72,0.28,0.72],[0.72,0.24,0.78],[0.1,-0.42,0.66]];
+    for(const [bx,by,br] of blobs){
+      const cx=x+bx*cr, cy=topY+by*cr, r=cr*br;
+      const cg=ctx.createRadialGradient(cx-r*0.38,cy-r*0.42,r*0.12,cx,cy,r);
+      cg.addColorStop(0,shade(B.grass,0.42)); cg.addColorStop(0.45,B.grass);
+      cg.addColorStop(1,shade(B.grass,-0.48));
+      ctx.fillStyle=cg;
+      ctx.beginPath(); ctx.arc(cx,cy,r,0,7); ctx.fill();
+    }
+    // brillo de hojas al sol
+    ctx.globalAlpha=alpha*0.35; ctx.fillStyle='#fff2c8';
+    for(let k=0;k<5;k++){
+      const lx=x+(rand01(seed*31+k)-0.5)*cr*1.5, ly=topY+(rand01(seed*37+k)-0.6)*cr;
+      ctx.beginPath(); ctx.ellipse(lx,ly,5*scale,2.4*scale,-0.6,0,7); ctx.fill();
+    }
+    ctx.globalAlpha=alpha;
+  }
+  ctx.restore();
+}
+
+// Primer plano desenfocado: hojas grandes en los bordes que pasan más rápido
+// que el mundo (parallax inverso) y dan sensación de cámara dentro de la selva.
+function drawForeground(B){
+  const step=300, scroll=cameraX*1.35, off=scroll%step, base=Math.floor(scroll/step);
+  ctx.save();
+  for(let i=-1;i*step-off<W+step;i++){
+    const seed=base+i, x=i*step-off;
+    if(rand01(seed*19)<0.45) continue;
+    const s=0.8+rand01(seed*23)*0.7, flip=rand01(seed*29)<0.5?-1:1;
+    ctx.save(); ctx.translate(x,H+16); ctx.scale(flip*s,s); ctx.globalAlpha=0.34;
+    ctx.fillStyle=shade(B.grass,-0.62);
+    for(let k=0;k<4;k++){
+      ctx.save(); ctx.rotate(-0.9+k*0.42);
+      ctx.beginPath(); ctx.ellipse(0,-86,17,92,0,0,7); ctx.fill(); ctx.restore();
+    }
+    ctx.restore();
+  }
+  // hojas colgando arriba
+  const step2=380, scroll2=cameraX*1.2, off2=scroll2%step2, base2=Math.floor(scroll2/step2);
+  for(let i=-1;i*step2-off2<W+step2;i++){
+    const seed=base2+i, x=i*step2-off2;
+    if(rand01(seed*41)<0.5) continue;
+    ctx.save(); ctx.translate(x,-10); ctx.globalAlpha=0.30;
+    ctx.fillStyle=shade(B.grass,-0.58);
+    for(let k=0;k<3;k++){
+      ctx.save(); ctx.rotate(-0.5+k*0.5);
+      ctx.beginPath(); ctx.ellipse(0,64,13,70,0,0,7); ctx.fill(); ctx.restore();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 function drawWorld(B){
   const gy=GROUND_Y();
   B = B || currentBiome();
@@ -1484,6 +1564,9 @@ function drawWorld(B){
       for(let x=p.x; x<p.x+p.w; x+=34){
         ctx.fillRect(x+(t%34), gy+13+((x*0.3)%9), 16, 2);
       }
+      // bandas de perspectiva: más juntas y tenues hacia el fondo
+      ctx.fillStyle='rgba(255,255,255,0.10)';
+      for(let b=0;b<4;b++) ctx.fillRect(p.x, gy+18+b*b*7, p.w, 1.5);
       ctx.fillStyle='rgba(255,255,255,0.08)';
       for(let x=p.x+17; x<p.x+p.w; x+=41){
         ctx.fillRect(x+((t*0.6)%41), gy+30+((x*0.5)%14), 22, 2);
@@ -1523,6 +1606,21 @@ function drawWorld(B){
       ctx.fillStyle='rgba(0,0,0,0.16)';
       ctx.fillRect(p.x+4, p.y+p.h+2, p.w-8, 5);
     } else {
+      // plano superior en perspectiva: la superficie se aleja hacia el fondo
+      const depth=20;
+      const tp=ctx.createLinearGradient(0,p.y-depth,0,p.y);
+      tp.addColorStop(0,shade(B.grass,-0.18)); tp.addColorStop(1,shade(B.grass,0.18));
+      ctx.fillStyle=tp;
+      ctx.beginPath();
+      ctx.moveTo(p.x,p.y); ctx.lineTo(p.x+depth,p.y-depth);
+      ctx.lineTo(p.x+p.w+depth,p.y-depth); ctx.lineTo(p.x+p.w,p.y);
+      ctx.closePath(); ctx.fill();
+      // cara lateral derecha en sombra
+      ctx.fillStyle=shade(B.earth,-0.42);
+      ctx.beginPath();
+      ctx.moveTo(p.x+p.w,p.y); ctx.lineTo(p.x+p.w+depth,p.y-depth);
+      ctx.lineTo(p.x+p.w+depth,p.y-depth+54); ctx.lineTo(p.x+p.w,p.y+54);
+      ctx.closePath(); ctx.fill();
       // tierra con gradiente de profundidad
       const eg = ctx.createLinearGradient(0,p.y,0,p.y+130);
       eg.addColorStop(0, shade(B.earth,0.12));
